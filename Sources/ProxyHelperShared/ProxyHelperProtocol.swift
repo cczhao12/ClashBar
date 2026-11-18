@@ -10,7 +10,10 @@ public enum ProxyHelperConstants {
     public static let installedHelperPath = "/Library/PrivilegedHelperTools/\(machServiceName)"
     public static let installedPlistPath = "/Library/LaunchDaemons/\(daemonPlistName)"
     public static let installedVersionPath = "\(installedHelperPath).version"
-    public static let helperVersion = 3
+    /// 3: 上游迁移到 com.clashbar.proxyhelper 服务名。
+    /// 4: fork 引入 anchor apple generic 客户端校验，旧 helper 必须被替换掉。
+    public static let helperVersion = 4
+
     public static let allowedClientBundleIdentifier = "com.clashbar"
 
     /// Requirement used when the helper itself is adhoc-signed (local or unsigned builds).

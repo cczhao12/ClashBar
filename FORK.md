@@ -7,8 +7,8 @@
 
 | 分支 | 内容 | 用途 |
 | --- | --- | --- |
-| `main` | 上游 `v0.3.6` 的镜像 | 只作为 rebase 的落点，不承载改动 |
-| `patched` | `main` + 8 个定制 commit | 实际构建、发布、日常使用的分支 |
+| `main` | 上游 `v0.3.7` 的镜像 | 只作为 rebase 的落点，不承载改动 |
+| `patched` | `main` + 11 个定制 commit | 实际构建、发布、日常使用的分支（默认分支） |
 
 建议把默认分支改成 `patched`：
 
@@ -23,15 +23,18 @@
 **打 tag（推荐）**
 
 ```bash
-git tag v0.3.6-p1
-git push origin v0.3.6-p1
+git tag v0.3.7-p1
+git push origin v0.3.7-p1
 ```
 
-会产出 `ClashBar-0.3.6-arm64.dmg`、`.dmg.sha256`，并创建同名 GitHub Release。
-`CFBundleShortVersionString` 取 tag 去掉 `v` 和 `-` 后缀的部分（`v0.3.6-p1` → `0.3.6`），
+会产出 `ClashBar-0.3.7-arm64.dmg`、`.dmg.sha256`，并自动创建同名 GitHub Release（设为 Latest）。
+`CFBundleShortVersionString` 取 tag 去掉 `v` 和 `-` 后缀的部分（`v0.3.7-p1` → `0.3.7`），
 `CFBundleVersion` 取 `github.run_number`。
 
-**手动触发**：Actions → Release → Run workflow，可指定版本号、是否内嵌内核。
+**手动触发（同样自动 Release 发包）**：Actions → Release → Run workflow，
+可指定 `version`（版本号）、`tag`（自定义 Release tag）、`bundle_core`（是否内嵌内核，`1` / `0`）。
+构建成功后会**自动创建或更新 GitHub Release 并设为 Latest**，同时上传 Actions artifact。
+不填 `tag` 时自动生成 `v<version>-p<run_number>`；若目标 tag 的 Release 已存在，则复用并覆盖同名附件。
 
 ## 签名（可选，但建议）
 
@@ -73,15 +76,17 @@ Gatekeeper 拦。自用场景不需要公证，解掉隔离属性即可：
 xattr -dr com.apple.quarantine /Applications/ClashBar.app
 ```
 
-**第一次用签名版时**，App 启动会要求重装 helper（`helperVersion` 从 2 提到 3），
-因为旧的 adhoc helper 不认带 Team ID 的客户端。允许一次管理员授权即可，旧的
-`/Library/PrivilegedHelperTools/com.clashbar.helper` 会被覆盖。
+**从旧版升级时**，上游 v0.3.7 已将 helper 服务从 `com.clashbar.helper` 迁移到
+`com.clashbar.proxyhelper`（安装新 helper 后会自动退役并清理旧服务文件）；同时本 fork 因
+XPC 根证书校验与空闲退出改动将 `helperVersion` 提升为 `5`（上游为 `3`），App 会要求重装 helper。
+允许一次管理员授权即可；已配置 `MACOS_CERT_P12` / `MACOS_SIGNING_IDENTITY` 时按 Developer ID
+签名并锚定 Team ID，否则退回 adhoc 签名。
 
 ## 跟上游同步
 
 ```bash
 git fetch upstream --tags
-git rebase --onto v0.4.0 v0.3.6 patched   # 旧基线 -> 新 tag
+git rebase --onto v0.4.0 v0.3.7 patched   # 旧基线 -> 新 tag
 ```
 
 或者用封装好的脚本：
@@ -90,7 +95,7 @@ git rebase --onto v0.4.0 v0.3.6 patched   # 旧基线 -> 新 tag
 ./Scripts/sync-upstream.sh v0.4.0
 ```
 
-8 个 commit 各自独立，冲突通常只出现在被上游同时改过的文件上，逐个
+11 个 commit 各自独立，冲突通常只出现在被上游同时改过的文件上，逐个
 `git status` 处理即可；实在难解时可以 `git rebase --skip` 掉某一项，功能会退化但
 不会阻塞发布。
 
@@ -99,13 +104,13 @@ git rebase --onto v0.4.0 v0.3.6 patched   # 旧基线 -> 新 tag
 需要**完整 Xcode**（`actool` 用来编译 asset catalog，只有 Command Line Tools 会失败）：
 
 ```bash
-APP_VERSION=0.3.6 BUILD_NUMBER=1 TARGET_ARCH=arm64 ./Scripts/build.sh app
+APP_VERSION=0.3.7 BUILD_NUMBER=1 TARGET_ARCH=arm64 ./Scripts/build.sh app
 ```
 
 ## 验证签名
 
 ```bash
 codesign -dv --verbose=4 dist/ClashBar.app 2>&1 | grep -E 'Authority|TeamIdentifier'
-codesign -d -r- dist/ClashBar.app/Contents/Library/HelperTools/com.clashbar.helper
-strings dist/ClashBar.app/Contents/Library/HelperTools/com.clashbar.helper | grep 'anchor apple generic'
+codesign -d -r- dist/ClashBar.app/Contents/Library/HelperTools/com.clashbar.proxyhelper
+strings dist/ClashBar.app/Contents/Library/HelperTools/com.clashbar.proxyhelper | grep 'anchor apple generic'
 ```

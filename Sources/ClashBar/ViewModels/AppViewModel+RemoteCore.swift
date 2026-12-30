@@ -34,17 +34,19 @@ extension AppViewModel {
     func requestRemoteCoreAction(_ action: RemoteCoreAction) {
         guard self.canPerformRemoteCoreAction,
               case let .remote(machine) = self.remoteMachineStore.activeTarget else { return }
-        if action == .restart {
-            let choice = self.runModalAlert(
-                style: .warning,
-                message: self.tr("ui.remote.confirm_restart", machine.name),
-                informative: self.tr("ui.remote.restart_warning"),
-                buttons: [self.tr("ui.action.cancel"), self.tr(action.titleKey)])
-            guard choice == .alertSecondButtonReturn else { return }
-        }
 
         Task { [weak self] in
             guard let self, self.remoteMachineStore.activeTarget == .remote(machine) else { return }
+            if action == .restart {
+                let choice = await self.presentAlert(
+                    style: .warning,
+                    message: self.tr("ui.remote.confirm_restart", machine.name),
+                    informative: self.tr("ui.remote.restart_warning"),
+                    buttons: [self.tr("ui.action.cancel"), self.tr(action.titleKey)])
+                guard choice == .alertSecondButtonReturn,
+                      self.remoteMachineStore.activeTarget == .remote(machine) else { return }
+            }
+
             do {
                 try await self.performRemoteCoreAction(action)
                 self.statusItemBanner = StatusItemBanner(
@@ -63,7 +65,7 @@ extension AppViewModel {
                     self.tr("ui.remote.timeout")
                 default: error.localizedDescription
                 }
-                self.runModalAlert(
+                await self.presentAlert(
                     style: .warning,
                     message: self.tr("ui.remote.failed", self.tr(action.titleKey)),
                     informative: detail,

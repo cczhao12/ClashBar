@@ -16,10 +16,16 @@ extension AppViewModel {
             && !self.isTunSyncing && !self.isCoreUpgradeInFlight && !self.isGeoUpdateInFlight
     }
 
-    func setAppMode(_ mode: StartupMode, confirmStop: (() -> Bool)? = nil) async {
+    func setAppMode(_ mode: StartupMode, confirmStop: (() async -> Bool)? = nil) async {
         guard self.canSwitchMachine, self.remoteMachineStore.startupMode != mode else { return }
         if mode == .dashboard {
-            guard confirmStop?() ?? self.confirmSwitchToRemoteMode(), self.canSwitchMachine else { return }
+            let confirmed: Bool
+            if let confirmStop {
+                confirmed = await confirmStop()
+            } else {
+                confirmed = await self.confirmSwitchToRemoteMode()
+            }
+            guard confirmed, self.canSwitchMachine else { return }
             let state = self.captureLocalSession()
             guard await self.stopLocalRuntimeForRemoteMode() else { return }
             self.encodeToDefaults(state, key: self.suspendedLocalSessionKey)

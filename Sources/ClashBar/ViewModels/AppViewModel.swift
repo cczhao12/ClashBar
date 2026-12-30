@@ -11,6 +11,7 @@ final class AppViewModel: ObservableObject {
     var hasStartedLocalSession = false
     var localSessionBeforePreview: LocalSessionState?
     var restoringLocalSession: LocalSessionState?
+    var isAwaitingInitialStartupModeChoice = false
     @Published var isRemoteOnly = false
     @Published var remoteConfig: ConfigSnapshot?
     @Published var remotePortEdits: [ProxyPortKey: String] = [:]

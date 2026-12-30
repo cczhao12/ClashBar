@@ -36,15 +36,35 @@ extension AppViewModel {
             // Existing installations retain local startup, including unattended login launches.
             let hasLocalSetup = self.defaults.string(forKey: self.selectedConfigKey) != nil
                 || self.defaults.string(forKey: self.lastSuccessfulConfigPathKey) != nil || self.autoStartCore
-            self.remoteMachineStore.startupMode = hasLocalSetup ? .local : self.chooseStartupMode()
+            if hasLocalSetup {
+                self.remoteMachineStore.startupMode = .local
+            } else {
+                // 首次启动且本机没有任何配置：用非阻塞面板异步询问启动模式，
+                // 保持 start() 本身同步返回，不进入模态事件循环。
+                self.didStart = true
+                self.isAwaitingInitialStartupModeChoice = true
+                Task { [weak self] in
+                    guard let self else { return }
+                    let mode = await self.chooseStartupMode()
+                    self.remoteMachineStore.startupMode = mode
+                    self.isAwaitingInitialStartupModeChoice = false
+                    self.continueStartAfterStartupModeSelection()
+                }
+                return
+            }
         }
-        self.isRemoteOnly = self.remoteMachineStore.startupMode == .dashboard
         self.didStart = true
+        self.continueStartAfterStartupModeSelection()
+    }
+
+    private func continueStartAfterStartupModeSelection() {
+        self.isRemoteOnly = self.remoteMachineStore.startupMode == .dashboard
         if self.isRemoteOnly {
             self.activateRemoteDashboard(self.remoteMachineStore.dashboardMachine)
             return
         }
         self.startLocalSession()
+        self.presentInitialNoCoreSetupGuideIfNeeded()
     }
 
     func startLocalSession() {
@@ -89,7 +109,8 @@ extension AppViewModel {
         self.refreshMenuBarDisplaySnapshotIfNeeded()
         guard self.restoringLocalSession == nil else { return }
 
-        self.restorePersistedSystemProxyState()        self.startupRefreshTask = Task { [weak self] in
+        self.restorePersistedSystemProxyState()
+        self.startupRefreshTask = Task { [weak self] in
             guard let self else { return }
             await self.refreshFromAPI(includeSlowCalls: true)
             guard !Task.isCancelled, !self.showsDashboard else { return }

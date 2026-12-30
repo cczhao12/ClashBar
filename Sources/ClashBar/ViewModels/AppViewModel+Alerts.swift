@@ -200,6 +200,7 @@ extension AppViewModel {
     }
 
     func shouldPresentInitialNoCoreSetupGuide() -> Bool {
+        guard !self.isAwaitingInitialStartupModeChoice else { return false }
         guard !self.isRemoteOnly, self.shouldDeferAutoStartForMissingManagedCore(),
               !defaults.bool(forKey: initialNoCoreSetupGuideShownKey) else { return false }
         return true

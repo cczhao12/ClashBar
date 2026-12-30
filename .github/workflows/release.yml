@@ -2,8 +2,8 @@ name: Release
 
 # 单一发布入口。源码里已经包含全部定制修复，CI 不再打补丁、不再 checkout 上游。
 #
-#   push tag v*          -> 构建 -> 校验签名 -> 创建 GitHub Release（附 DMG）
-#   workflow_dispatch    -> 构建 -> 校验签名 -> 上传 artifact（不建 release）
+#   push tag v*          -> 构建 -> 校验签名 -> 自动创建/更新 GitHub Release（附 DMG）
+#   workflow_dispatch    -> 构建 -> 校验签名 -> 自动创建/更新 GitHub Release（附 DMG）
 #
 # 签名是可选的：仓库里配好 MACOS_CERT_P12 / MACOS_CERT_PASSWORD /
 # MACOS_SIGNING_IDENTITY 就会用 Developer ID 签名，没配则退回 adhoc。
@@ -16,7 +16,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'CFBundleShortVersionString，如 0.3.6；留空则从 tag 推导'
+        description: 'CFBundleShortVersionString，如 0.3.7；留空则从 tag 推导'
+        required: false
+        type: string
+      tag:
+        description: '自定义 Release tag（可选；留空自动生成 v<version>-p<run_number>）'
         required: false
         type: string
       bundle_core:
@@ -57,6 +61,7 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
+          INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
         run: |
           set -euo pipefail
 
@@ -65,8 +70,10 @@ jobs:
             raw="${GITHUB_REF_NAME}"
           elif [[ -n "${INPUT_VERSION}" ]]; then
             raw="${INPUT_VERSION}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            raw="${INPUT_TAG}"
           else
-            raw="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.3.6)"
+            raw="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.3.7)"
           fi
 
           version="${raw#v}"
@@ -76,8 +83,25 @@ jobs:
             exit 1
           fi
 
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: ${version} (from '${raw}')"
+          release_tag=""
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            release_tag="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            release_tag="${INPUT_TAG}"
+            [[ "${release_tag}" == v* ]] || release_tag="v${release_tag}"
+          else
+            release_tag="v${version}-p${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ ! "${release_tag}" =~ ^v[A-Za-z0-9._-]+$ ]]; then
+            echo "无效的 Release tag: ${release_tag}" >&2
+            exit 1
+          fi
+
+          {
+            echo "version=${version}"
+            echo "release_tag=${release_tag}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved version: ${version}, release_tag: ${release_tag} (from '${raw}')"
 
       - name: Validate signing configuration
         shell: bash
@@ -146,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           APP="dist/ClashBar.app"
-          HELPER="${APP}/Contents/Library/HelperTools/com.clashbar.helper"
+          HELPER="${APP}/Contents/Library/HelperTools/com.clashbar.proxyhelper"
 
           codesign --verify --strict --verbose=2 "$APP"
           codesign --verify --strict --verbose=2 "$HELPER"
@@ -196,18 +220,44 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release
-        if: github.ref_type == 'tag'
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.release_tag }}
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/clashbar-release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## ClashBar ${TAG}（fork 定制版）
+
+          - **上游基线**：Sitoi/ClashBar v${APP_VERSION}
+          - **构建提交**：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${TARGET_SHA}
+          - **mihomo 内核**：${MIHOMO_VERSION}
+
+          ### fork 定制补丁
+          - 订阅下载多 UA 回退、重试与更宽超时
+          - 非阻塞告警面板，避免 runModal 卡死菜单栏
+          - 持久化系统代理开关意图，Stop 后重启不丢开关
+          - 内核崩溃退避自动重启、手动重启/停止取消排队任务，以及启动端口占用诊断
+          - Helper XPC 客户端锚定 Apple 根证书；空闲 60 秒自动退出，由 launchd 按需拉起
+          - 应用内更新检查指向 cczhao12/ClashBar，不会被引导装回未打补丁的上游版本
+
+          ### 安装提示
+          - 上游 v0.3.7 已将 helper 服务迁移为 com.clashbar.proxyhelper，首次从旧版升级如提示重装 helper，请允许管理员授权。
+          - 本构建未做 Apple 公证，如 Gatekeeper 拦截，请执行：xattr -dr com.apple.quarantine /Applications/ClashBar.app
+          EOF
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG exists, uploading assets."
+            echo "Release $TAG exists, uploading assets and updating notes."
             gh release upload "$TAG" dist/*.dmg dist/*.dmg.sha256 --clobber
+            gh release edit "$TAG" --title "ClashBar ${TAG}" --notes-file "$NOTES_FILE" --latest
           else
             gh release create "$TAG" dist/*.dmg dist/*.dmg.sha256 \
-              --title "$TAG" \
-              --generate-notes
+              --target "$TARGET_SHA" \
+              --title "ClashBar ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --latest
           fi

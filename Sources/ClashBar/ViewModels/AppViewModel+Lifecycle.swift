@@ -19,6 +19,7 @@ extension AppViewModel {
 
     func startCore(trigger: StartTrigger = .manual, alertOnFailure: Bool = true) async {
         guard !self.showsDashboard, !isCoreActionProcessing else { return }
+        self.cancelPendingCoreAutoRestart(reason: "core start requested")
         if trigger == .manual {
             shouldResumeCoreAfterNetworkRecovery = false
         }
@@ -164,6 +165,8 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
             guard !Task.isCancelled, let self else { return }
             guard !self.isPreparingForTermination else { return }
+            // 先清掉当前任务句柄，防止 startCore 里的取消逻辑取消到自身。
+            self.coreAutoRestartTask = nil
             // 最后一次尝试失败才弹窗，避免连续三次告警糊住屏幕。
             await self.startCore(
                 trigger: .auto,
@@ -172,7 +175,7 @@ extension AppViewModel {
     }
 
     private func shouldAutoRestartCore() -> Bool {
-        if self.isPreparingForTermination || self.isRemoteTarget {
+        if self.isPreparingForTermination || self.showsDashboard {
             return false
         }
         if let start = coreAutoRestartWindowStart, Date().timeIntervalSince(start) > coreAutoRestartWindow {
@@ -220,6 +223,7 @@ extension AppViewModel {
 
     func restartCore(trigger: ProviderRefreshTrigger = .restart) async {
         guard !self.showsDashboard, !isCoreActionProcessing else { return }
+        self.cancelPendingCoreAutoRestart(reason: "restart requested")
         coreActionState = .restarting
         defer { coreActionState = .idle }
         preserveLocalSettingsOnNextSync = true
@@ -355,7 +359,8 @@ extension AppViewModel {
         // The persisted user intent is written only by toggleSystemProxy.
         if self.hasStartedLocalSession, !self.isRemoteOnly {
             self.defaults.set(self.isSystemProxyEnabled, forKey: self.systemProxyEnabledOnQuitKey)
-        }        self.cancelOwnedTasks()
+        }
+        self.cancelOwnedTasks()
         self.flushPendingMihomoLogsIfNeeded()
         self.clashbarLogStore?.flush()
         self.mihomoLogStore?.flush()
